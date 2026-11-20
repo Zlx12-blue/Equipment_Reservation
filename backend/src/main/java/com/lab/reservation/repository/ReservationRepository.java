@@ -19,6 +19,9 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
 
     long countByApplicantId(Long applicantId);
 
+    /** 指定状态且提交时间早于给定时间的预约(用于超时未审批提醒) */
+    List<Reservation> findByStatusAndCreatedAtBefore(Reservation.Status status, LocalDateTime time);
+
     /** 查询某设备在指定时间段内与 [start, end) 重叠的预约(用于冲突检测 / 占用时段) */
     @Query("select r from Reservation r where r.device.id = :deviceId "
             + "and r.status in :statuses "

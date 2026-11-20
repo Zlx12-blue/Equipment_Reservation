@@ -70,10 +70,11 @@
               <template #default="{ row }">{{ row.approverName || '—' }}</template>
             </el-table-column>
             <el-table-column prop="approvalComment" label="审批意见" show-overflow-tooltip />
-            <el-table-column label="操作" width="150">
+            <el-table-column label="操作" width="230">
               <template #default="{ row }">
                 <template v-if="row.status === 'PENDING'">
                   <el-button size="small" @click="openModify(row)">修改</el-button>
+                  <el-button type="warning" size="small" plain @click="onUrge(row)">催办</el-button>
                   <el-popconfirm title="确认取消该预约?" @confirm="onCancel(row)">
                     <template #reference>
                       <el-button type="danger" size="small">取消</el-button>
@@ -150,7 +151,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElNotification } from 'element-plus'
 import {
   listDevices, submitReservation, myReservations, updateReservation, cancelReservation,
-  deviceBusy, myNotifications, markNotificationRead, markAllNotificationsRead,
+  urgeReservation, deviceBusy, myNotifications, markNotificationRead, markAllNotificationsRead,
   unreadNotificationCount, connectNotify
 } from '../../api'
 import { useAuthStore } from '../../stores/auth'
@@ -398,6 +399,11 @@ async function onCancel(row) {
   await cancelReservation(row.id)
   ElMessage.success('已取消')
   refresh()
+}
+
+async function onUrge(row) {
+  await urgeReservation(row.id)
+  ElMessage.success('已提醒审批老师,请耐心等待')
 }
 
 function openDrawer() {

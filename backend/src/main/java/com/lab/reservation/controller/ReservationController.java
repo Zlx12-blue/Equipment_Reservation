@@ -77,6 +77,13 @@ public class ReservationController {
                 .body(data);
     }
 
+    /** 学生对未审批的预约催办,实时提醒审批人 */
+    @PostMapping("/{id}/urge")
+    public ApiResponse<Void> urge(@AuthenticationPrincipal Long userId, @PathVariable Long id) {
+        reservationService.urge(userId, id);
+        return ApiResponse.ok();
+    }
+
     @DeleteMapping("/{id}")
     public ApiResponse<Void> cancel(@AuthenticationPrincipal Long userId, @PathVariable Long id) {
         reservationService.cancel(userId, id);

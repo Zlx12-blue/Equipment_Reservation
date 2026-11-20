@@ -18,18 +18,42 @@
           <template #label>
             待审批 <el-badge :value="tasks.length" :hidden="tasks.length === 0" />
           </template>
-          <el-table :data="tasks" v-loading="loading">
+          <div class="filters">
+            <el-input v-model="pendingFilter.keyword" placeholder="搜索申请人 / 设备" clearable
+                      style="width: 220px" />
+            <el-checkbox v-model="pendingFilter.overdueOnly">仅看超时(超过 24 小时)</el-checkbox>
+            <span class="muted">共 {{ filteredTasks.length }} 条</span>
+            <div style="flex: 1"></div>
+            <el-button type="success" plain :disabled="selectedTasks.length === 0"
+                       @click="openBatch(true)">
+              批量通过{{ selectedTasks.length ? `(${selectedTasks.length})` : '' }}
+            </el-button>
+            <el-button type="danger" plain :disabled="selectedTasks.length === 0"
+                       @click="openBatch(false)">
+              批量驳回{{ selectedTasks.length ? `(${selectedTasks.length})` : '' }}
+            </el-button>
+          </div>
+          <el-table :data="filteredTasks" v-loading="loading" :row-class-name="taskRowClass"
+                    @selection-change="onSelectionChange">
+            <el-table-column type="selection" width="44" />
             <el-table-column prop="applicantName" label="申请人" width="100" />
-            <el-table-column prop="deviceName" label="设备" min-width="120" />
-            <el-table-column label="预约时段" min-width="260">
+            <el-table-column prop="deviceName" label="设备" min-width="110" />
+            <el-table-column label="预约时段" min-width="250">
               <template #default="{ row }">{{ row.startTime || '—' }} ~ {{ row.endTime || '—' }}</template>
             </el-table-column>
             <el-table-column prop="purpose" label="用途" show-overflow-tooltip />
-            <el-table-column prop="createTime" label="提交时间" width="200" />
-            <el-table-column label="操作" width="160">
+            <el-table-column prop="createTime" label="提交时间" width="170" />
+            <el-table-column label="等待时长" width="100">
               <template #default="{ row }">
+                <span :class="{ overdue: waitHours(row) >= 24 }">{{ waitText(row) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="280">
+              <template #default="{ row }">
+                <el-button size="small" @click="openDetail(row)">详情</el-button>
                 <el-button type="success" size="small" @click="onApprove(row, true)">通过</el-button>
                 <el-button type="danger" size="small" @click="onApprove(row, false)">驳回</el-button>
+                <el-button size="small" @click="openTransfer(row)">转交</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -221,10 +245,111 @@
       <el-alert v-if="approveConflicts.length" type="warning" :closable="false" show-icon
         style="margin-bottom: 12px"
         :title="`注意:该设备在同一时段还有 ${approveConflicts.length} 条待审批/已通过预约,通过后可能产生冲突`" />
+      <div class="templates">
+        <span class="muted">常用意见:</span>
+        <el-tag v-for="t in COMMENT_TEMPLATES" :key="t" class="template-tag"
+                @click="approveForm.comment = t">{{ t }}</el-tag>
+      </div>
       <el-input v-model="approveForm.comment" type="textarea" :rows="3" placeholder="审批意见(可选)" />
       <template #footer>
         <el-button @click="approveVisible = false">取消</el-button>
         <el-button type="primary" @click="submitApproval">确认</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 批量审批弹窗 -->
+    <el-dialog v-model="batchVisible" :title="batchForm.approved ? '批量通过' : '批量驳回'" width="560px">
+      <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 12px"
+        :title="`已选择 ${selectedTasks.length} 条待办,将统一${batchForm.approved ? '通过' : '驳回'}`" />
+      <div class="templates">
+        <span class="muted">常用意见:</span>
+        <el-tag v-for="t in COMMENT_TEMPLATES" :key="t" class="template-tag"
+                @click="batchForm.comment = t">{{ t }}</el-tag>
+      </div>
+      <el-input v-model="batchForm.comment" type="textarea" :rows="3" placeholder="统一审批意见(可选)" />
+      <template #footer>
+        <el-button @click="batchVisible = false">取消</el-button>
+        <el-button type="primary" :loading="batchLoading" @click="submitBatch">确认</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 审批详情抽屉 -->
+    <el-drawer v-model="detailVisible" title="审批详情" size="580px">
+      <div v-if="detailTask" v-loading="detailLoading">
+        <el-descriptions :column="1" border size="small">
+          <el-descriptions-item label="申请人">{{ detailTask.applicantName }}</el-descriptions-item>
+          <el-descriptions-item label="设备">{{ detailTask.deviceName }}</el-descriptions-item>
+          <el-descriptions-item label="预约时段">
+            {{ detailTask.startTime }} ~ {{ detailTask.endTime }}
+          </el-descriptions-item>
+          <el-descriptions-item label="用途">{{ detailTask.purpose || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="提交时间">{{ detailTask.createTime }}</el-descriptions-item>
+        </el-descriptions>
+
+        <h4>流程进度</h4>
+        <el-steps :active="1" finish-status="success" align-center class="flow-steps">
+          <el-step title="提交申请" :description="detailTask.createTime?.slice(0, 16)" />
+          <el-step title="教师审批" :description="detailTask.assignee ? '已指定审批人' : '待认领'" />
+          <el-step title="完成" />
+        </el-steps>
+
+        <h4>该设备当日占用</h4>
+        <el-empty v-if="detailBusy.length === 0" description="当日暂无其他占用" :image-size="60" />
+        <el-table v-else :data="detailBusy" size="small">
+          <el-table-column prop="applicantName" label="申请人" width="100" />
+          <el-table-column prop="startTime" label="开始" width="160" />
+          <el-table-column prop="endTime" label="结束" width="160" />
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <el-tag size="small" :type="reserveTag(row.status)">{{ reserveText(row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <h4>申请人预约信用</h4>
+        <div v-if="detailApplicant" class="credit">
+          <span>累计 <b>{{ detailApplicant.stats.total }}</b></span>
+          <span class="ok">通过 <b>{{ detailApplicant.stats.approved }}</b></span>
+          <span class="warn">待审批 <b>{{ detailApplicant.stats.pending }}</b></span>
+          <span class="bad">驳回 <b>{{ detailApplicant.stats.rejected }}</b></span>
+          <span class="muted">取消 <b>{{ detailApplicant.stats.cancelled }}</b></span>
+        </div>
+
+        <h4>历史预约</h4>
+        <el-empty v-if="!detailApplicant || detailApplicant.history.length === 0"
+                  description="暂无历史预约" :image-size="60" />
+        <el-table v-else :data="detailApplicant.history" size="small" max-height="240">
+          <el-table-column prop="deviceName" label="设备" min-width="100" />
+          <el-table-column prop="startTime" label="开始" width="150" />
+          <el-table-column prop="endTime" label="结束" width="150" />
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <el-tag size="small" :type="reserveTag(row.status)">{{ reserveText(row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="approverName" label="审批老师" width="100" />
+        </el-table>
+      </div>
+    </el-drawer>
+
+    <!-- 转交审批弹窗 -->
+    <el-dialog v-model="transferVisible" title="转交审批" width="440px">
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px"
+        title="转交后该任务将从公共待办池移至对方待办中。" />
+      <el-form label-width="80px">
+        <el-form-item label="预约">
+          <span>{{ transferTask?.applicantName }} · {{ transferTask?.deviceName }}</span>
+        </el-form-item>
+        <el-form-item label="转交给">
+          <el-select v-model="transferTarget" placeholder="选择教师" style="width: 100%">
+            <el-option v-for="t in transferCandidates" :key="t.id"
+                       :label="`${t.realName}(${roleText(t.role)})`" :value="t.id" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="transferVisible = false">取消</el-button>
+        <el-button type="primary" :loading="transferLoading" @click="submitTransfer">确认转交</el-button>
       </template>
     </el-dialog>
 
@@ -286,6 +411,7 @@ import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import {
   listDevices, createDevice, updateDevice, deleteDevice, allReservations, exportReservations,
   pendingApprovals, approvalHistory, completeApproval, deviceBusy,
+  batchApproval, transferApproval, approvalApprovers, applicantOverview,
   myNotifications, markNotificationRead, markAllNotificationsRead, unreadNotificationCount,
   adminStats, listUsers, setUserEnabled, resetUserPassword, deleteUser,
   connectNotify, registerAdmin
@@ -321,6 +447,44 @@ const adminForm = reactive({ username: '', realName: '', password: '', confirm: 
 
 const recordFilter = reactive({ status: '', keyword: '' })
 let ws = null
+
+const COMMENT_TEMPLATES = [
+  '同意使用,请按时归还并注意安全',
+  '与课程安排冲突,请更换时段',
+  '设备维护中,暂不可用',
+  '请补充实验方案后重新提交'
+]
+
+const pendingFilter = reactive({ keyword: '', overdueOnly: false })
+const selectedTasks = ref([])
+
+const batchVisible = ref(false)
+const batchLoading = ref(false)
+const batchForm = reactive({ approved: true, comment: '' })
+
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detailTask = ref(null)
+const detailBusy = ref([])
+const detailApplicant = ref(null)
+
+const transferVisible = ref(false)
+const transferLoading = ref(false)
+const transferTask = ref(null)
+const transferTarget = ref(null)
+const approvers = ref([])
+
+const transferCandidates = computed(() =>
+  approvers.value.filter(a => a.id !== auth.user?.id))
+
+const filteredTasks = computed(() => {
+  const k = pendingFilter.keyword.trim().toLowerCase()
+  return tasks.value.filter(t => {
+    if (pendingFilter.overdueOnly && waitHours(t) < 24) return false
+    if (!k) return true
+    return `${t.applicantName || ''} ${t.deviceName || ''}`.toLowerCase().includes(k)
+  })
+})
 
 const statusRows = computed(() => {
   const total = stats.value.totalReservations || 0
@@ -444,6 +608,100 @@ async function submitApproval() {
   ElMessage.success('审批完成')
   approveVisible.value = false
   refresh()
+}
+
+function waitHours(row) {
+  const created = new Date(row.createTime).getTime()
+  if (Number.isNaN(created)) return 0
+  return (Date.now() - created) / 3600000
+}
+function waitText(row) {
+  const h = waitHours(row)
+  if (h < 1) return '刚刚'
+  if (h < 24) return `${Math.floor(h)} 小时`
+  return `${Math.floor(h / 24)} 天`
+}
+function taskRowClass({ row }) {
+  return waitHours(row) >= 24 ? 'overdue-row' : ''
+}
+function onSelectionChange(rows) {
+  selectedTasks.value = rows
+}
+
+function openBatch(approved) {
+  if (selectedTasks.value.length === 0) {
+    ElMessage.warning('请先勾选待办')
+    return
+  }
+  batchForm.approved = approved
+  batchForm.comment = ''
+  batchVisible.value = true
+}
+
+async function submitBatch() {
+  batchLoading.value = true
+  try {
+    const res = await batchApproval({
+      taskIds: selectedTasks.value.map(t => t.taskId),
+      approved: batchForm.approved,
+      comment: batchForm.comment
+    })
+    ElMessage.success(`已${batchForm.approved ? '通过' : '驳回'} ${res.count} 条`)
+    batchVisible.value = false
+    selectedTasks.value = []
+    refresh()
+  } finally {
+    batchLoading.value = false
+  }
+}
+
+async function openDetail(row) {
+  detailTask.value = row
+  detailBusy.value = []
+  detailApplicant.value = null
+  detailVisible.value = true
+  detailLoading.value = true
+  try {
+    const jobs = []
+    if (row.applicantId) {
+      jobs.push(applicantOverview(row.applicantId).then(res => { detailApplicant.value = res }))
+    }
+    if (row.deviceId && row.startTime) {
+      jobs.push(deviceBusy(row.deviceId, row.startTime.slice(0, 10),
+        row.reservationId ? Number(row.reservationId) : undefined)
+        .then(res => { detailBusy.value = res }))
+    }
+    await Promise.all(jobs)
+  } catch {
+    // 拦截器已提示错误
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+async function openTransfer(row) {
+  transferTask.value = row
+  transferTarget.value = null
+  transferVisible.value = true
+  if (approvers.value.length === 0) {
+    approvers.value = await approvalApprovers()
+  }
+}
+
+async function submitTransfer() {
+  if (!transferTarget.value) {
+    ElMessage.warning('请选择转交对象')
+    return
+  }
+  transferLoading.value = true
+  try {
+    await transferApproval(transferTask.value.taskId, transferTarget.value)
+    ElMessage.success('已转交')
+    transferVisible.value = false
+    refresh()
+  } finally {
+    transferLoading.value = false
+  }
 }
 
 function openEdit(row) {
@@ -605,6 +863,16 @@ onUnmounted(() => ws?.close())
 .filters { display: flex; gap: 12px; margin-bottom: 12px; }
 .muted { color: #909399; }
 .approve-info { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; font-size: 13px; }
+.templates { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; font-size: 12px; }
+.template-tag { cursor: pointer; }
+.overdue { color: #f56c6c; font-weight: 600; }
+:deep(.overdue-row) { background: #fef0f0; }
+.flow-steps { margin: 10px 0 18px; }
+.credit { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; margin-bottom: 8px; }
+.credit .ok b { color: #67c23a; }
+.credit .warn b { color: #e6a23c; }
+.credit .bad b { color: #f56c6c; }
+h4 { margin: 18px 0 6px; font-size: 14px; color: #303133; }
 .drawer-actions { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .notice { padding: 10px 12px; border-radius: 6px; cursor: pointer; margin-bottom: 8px; background: #f5f7fa; }
 .notice.unread { background: #ecf5ff; border-left: 3px solid #409eff; }

@@ -139,6 +139,22 @@ public class ReservationService {
         }).toList();
     }
 
+    /** 学生对未审批的预约催办,实时提醒全体审批人 */
+    @Transactional
+    public void urge(Long applicantId, Long reservationId) {
+        Reservation r = reservationRepository.findById(reservationId)
+                .orElseThrow(() -> new IllegalArgumentException("预约不存在"));
+        if (!r.getApplicant().getId().equals(applicantId)) {
+            throw new IllegalStateException("只能催办自己的预约");
+        }
+        if (r.getStatus() != Reservation.Status.PENDING) {
+            throw new IllegalStateException("仅待审批的预约可以催办");
+        }
+        notificationService.notifyAllApprovers("催办:" + r.getApplicant().getRealName()
+                + " 的「" + r.getDevice().getName() + "」预约(" + r.getStartTime()
+                + " ~ " + r.getEndTime() + ")仍在等待审批,请及时处理");
+    }
+
     /** 学生取消待审批预约:同步终止流程实例 */
     @Transactional
     public void cancel(Long applicantId, Long reservationId) {

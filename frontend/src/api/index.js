@@ -37,6 +37,7 @@ export const submitReservation = (data) => request.post('/reservations', data)
 export const myReservations = (params) => request.get('/reservations/my', { params })
 export const updateReservation = (id, data) => request.put(`/reservations/${id}`, data)
 export const cancelReservation = (id) => request.delete(`/reservations/${id}`)
+export const urgeReservation = (id) => request.post(`/reservations/${id}/urge`)
 export const allReservations = (params) => request.get('/reservations/all', { params })
 export const deviceBusy = (deviceId, date, excludeId) =>
   request.get(`/reservations/device/${deviceId}/busy`, { params: { date, excludeId } })
@@ -44,6 +45,11 @@ export const deviceBusy = (deviceId, date, excludeId) =>
 export const pendingApprovals = () => request.get('/approvals/pending')
 export const approvalHistory = () => request.get('/approvals/history')
 export const completeApproval = (data) => request.post('/approvals/complete', data)
+export const batchApproval = (data) => request.post('/approvals/batch', data)
+export const transferApproval = (taskId, targetUserId) =>
+  request.post(`/approvals/${taskId}/transfer`, { targetUserId })
+export const approvalApprovers = () => request.get('/approvals/approvers')
+export const applicantOverview = (id) => request.get(`/approvals/applicant/${id}`)
 
 export const myNotifications = () => request.get('/notifications/my')
 export const markNotificationRead = (id) => request.post(`/notifications/${id}/read`)
